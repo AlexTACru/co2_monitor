@@ -1,0 +1,21 @@
+# ================= PlatformIO =================
+.pio/
+.pioenvs/
+.piolibdeps/
+.clangd/
+compile_commands.json
+
+# ================= JetBrains IDE (CLion / WebStorm) =================
+.idea/
+cmake-build-*/
+*.iml
+
+# ================= macOS =================
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# ================= Секреты и личные настройки =================
+include/secrets.h
+.env

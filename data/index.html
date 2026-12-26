@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0d1117" />
+    <title>Монитор CO₂</title>
+    <style>
+        :root {
+            --bg: #0d1117;
+            --card: #161b22;
+            --border: #30363d;
+            --text: #e6edf3;
+            --muted: #8b949e;
+            --green: #2ea043;
+            --yellow: #d29922;
+            --red: #f85149;
+            --blue: #58a6ff;
+            --cyan: #39c5cf;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            padding: 16px;
+            max-width: 720px;
+            margin: 0 auto;
+        }
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+        h1 { font-size: 18px; font-weight: 600; }
+        .badge {
+            font-size: 12px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: rgba(46, 160, 67, 0.15);
+            color: var(--green);
+            font-weight: 500;
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 14px 12px;
+            text-align: center;
+        }
+        .card-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+        .card-val { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
+        .card-unit { font-size: 12px; color: var(--muted); margin-left: 2px; }
+
+        .chart-box {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 14px;
+            margin-bottom: 14px;
+        }
+        .controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .tabs { display: flex; gap: 6px; }
+        button {
+            background: #21262d;
+            color: var(--muted);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 10px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: 0.15s;
+        }
+        button.active {
+            background: #30363d;
+            color: var(--text);
+            border-color: #8b949e;
+            font-weight: 600;
+        }
+        .canvas-wrap {
+            position: relative;
+            width: 100%;
+            height: 240px;
+            touch-action: none;
+        }
+        canvas { width: 100%; height: 100%; display: block; }
+        .tooltip {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            background: rgba(13, 17, 23, 0.9);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 6px 10px;
+            font-size: 12px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.1s;
+        }
+        .footer {
+            text-align: center;
+            font-size: 11px;
+            color: var(--muted);
+            margin-top: 8px;
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <h1>Качество воздуха</h1>
+    <span id="statusBadge" class="badge">Свежий воздух</span>
+</header>
+
+<div class="grid">
+    <div class="card">
+        <div class="card-label">CO₂</div>
+        <div><span id="valCo2" class="card-val">---</span><span class="card-unit">ppm</span></div>
+    </div>
+    <div class="card">
+        <div class="card-label">Температура</div>
+        <div><span id="valTemp" class="card-val">--.-</span><span class="card-unit">°C</span></div>
+    </div>
+    <div class="card">
+        <div class="card-label">Влажность</div>
+        <div><span id="valHum" class="card-val">--</span><span class="card-unit">%</span></div>
+    </div>
+</div>
+
+<div class="chart-box">
+    <div class="controls">
+        <div class="tabs" id="metricTabs">
+            <button class="active" data-metric="co2">CO₂</button>
+            <button data-metric="temp">Темп.</button>
+            <button data-metric="hum">Влажн.</button>
+        </div>
+        <div class="tabs" id="rangeTabs">
+            <button data-hours="2">2 ч</button>
+            <button data-hours="6">6 ч</button>
+            <button class="active" data-hours="24">24 ч</button>
+        </div>
+    </div>
+    <div class="canvas-wrap" id="chartWrap">
+        <canvas id="chart"></canvas>
+        <div id="tooltip" class="tooltip"></div>
+    </div>
+</div>
+
+<div class="footer" id="modeInfo">Обновление каждые 5 сек</div>
+
+<script>
+    let historyData = []; // Формат элемента: [timestamp, co2, temp, hum]
+    let currentMetric = 'co2';
+    let rangeHours = 24;
+    let isMockMode = false;
+
+    const METRICS = {
+        co2:  { idx: 1, unit: 'ppm', color: '#2ea043', minBase: 400 },
+        temp: { idx: 2, unit: '°C',  color: '#58a6ff', minBase: null },
+        hum:  { idx: 3, unit: '%',   color: '#39c5cf', minBase: null }
+    };
+
+    // Генерация тестовых данных при открытии локально из WebStorm без ESP32
+    function generateMockData() {
+        const now = Math.floor(Date.now() / 1000);
+        const pts = [];
+        for (let i = 720; i >= 0; i--) {
+            const ts = now - i * 120;
+            const wave = Math.sin(i / 45) * 320 + Math.cos(i / 15) * 90;
+            const co2 = Math.round(780 + wave);
+            const temp = +(23.5 + Math.sin(i / 60) * 1.4).toFixed(1);
+            const hum = +(42 + Math.cos(i / 50) * 6).toFixed(1);
+            pts.push([ts, co2, temp, hum]);
+        }
+        return pts;
+    }
+
+    function updateCurrentUI(co2, temp, hum) {
+        document.getElementById('valCo2').textContent = co2;
+        document.getElementById('valTemp').textContent = temp.toFixed(1);
+        document.getElementById('valHum').textContent = Math.round(hum);
+
+        const badge = document.getElementById('statusBadge');
+        const valEl = document.getElementById('valCo2');
+        if (co2 < 800) {
+            badge.textContent = 'Свежий воздух';
+            badge.style.color = '#2ea043';
+            badge.style.background = 'rgba(46,160,67,0.15)';
+            valEl.style.color = '#2ea043';
+        } else if (co2 < 1200) {
+            badge.textContent = 'Пора проветрить';
+            badge.style.color = '#d29922';
+            badge.style.background = 'rgba(210,153,34,0.15)';
+            valEl.style.color = '#d29922';
+        } else {
+            badge.textContent = 'Душно!';
+            badge.style.color = '#f85149';
+            badge.style.background = 'rgba(248,81,73,0.15)';
+            valEl.style.color = '#f85149';
+        }
+    }
+
+    async function fetchCurrent() {
+        if (isMockMode) return;
+        try {
+            const res = await fetch('/api/current');
+            const d = await res.json();
+            if (d.ready) updateCurrentUI(d.co2, d.temp, d.hum);
+        } catch (e) {}
+    }
+
+    async function fetchHistory() {
+        try {
+            const res = await fetch('/api/history');
+            if (!res.ok) throw new Error('No ESP32');
+            historyData = await res.json();
+        } catch (e) {
+            isMockMode = true;
+            historyData = generateMockData();
+            document.getElementById('modeInfo').textContent = 'Демо-режим (предпросмотр без ESP32)';
+            const last = historyData[historyData.length - 1];
+            updateCurrentUI(last[1], last[2], last[3]);
+        }
+        drawChart();
+    }
+
+    function formatTime(ts) {
+        if (!ts || ts < 100000) return '--:--';
+        const d = new Date(ts * 1000);
+        return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function getFilteredData() {
+        if (!historyData.length) return [];
+        const maxPoints = rangeHours * 30; // 30 точек в час (интервал 2 мин)
+        return historyData.slice(-maxPoints);
+    }
+
+    function drawChart(hoverIdx = -1) {
+        const canvas = document.getElementById('chart');
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        const w = rect.width;
+        const h = rect.height;
+        const pad = { top: 20, right: 12, bottom: 26, left: 42 };
+        const plotW = w - pad.left - pad.right;
+        const plotH = h - pad.top - pad.bottom;
+
+        ctx.clearRect(0, 0, w, h);
+
+        const data = getFilteredData();
+        if (data.length < 2) {
+            ctx.fillStyle = '#8b949e';
+            ctx.font = '13px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('Накопление данных для графика...', w / 2, h / 2);
+            return;
+        }
+
+        const meta = METRICS[currentMetric];
+        const values = data.map(p => p[meta.idx]);
+        let minVal = Math.min(...values);
+        let maxVal = Math.max(...values);
+
+        if (meta.minBase !== null) minVal = Math.min(minVal, meta.minBase);
+        if (maxVal === minVal) { maxVal += 10; minVal -= 10; }
+        const margin = (maxVal - minVal) * 0.1;
+        minVal -= margin;
+        maxVal += margin;
+
+        const getX = i => pad.left + (i / (data.length - 1)) * plotW;
+        const getY = v => pad.top + plotH - ((v - minVal) / (maxVal - minVal)) * plotH;
+
+        // Горизонтальная сетка и подписи оси Y
+        ctx.strokeStyle = '#21262d';
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#8b949e';
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'right';
+
+        for (let s = 0; s <= 4; s++) {
+            const val = minVal + ((maxVal - minVal) * s) / 4;
+            const y = getY(val);
+            ctx.beginPath();
+            ctx.moveTo(pad.left, y);
+            ctx.lineTo(w - pad.right, y);
+            ctx.stroke();
+            const label = currentMetric === 'co2' ? Math.round(val) : val.toFixed(1);
+            ctx.fillText(label, pad.left - 6, y + 4);
+        }
+
+        // Пороговая линия 1000 ppm для CO2
+        if (currentMetric === 'co2' && 1000 >= minVal && 1000 <= maxVal) {
+            const y1000 = getY(1000);
+            ctx.save();
+            ctx.setLineDash([4, 4]);
+            ctx.strokeStyle = 'rgba(210, 153, 34, 0.5)';
+            ctx.beginPath();
+            ctx.moveTo(pad.left, y1000);
+            ctx.lineTo(w - pad.right, y1000);
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        // Линия графика и градиентная заливка
+        const grad = ctx.createLinearGradient(0, pad.top, 0, h - pad.bottom);
+        grad.addColorStop(0, meta.color + '44');
+        grad.addColorStop(1, meta.color + '00');
+
+        ctx.beginPath();
+        data.forEach((p, i) => {
+            const x = getX(i);
+            const y = getY(p[meta.idx]);
+            i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = meta.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.lineTo(getX(data.length - 1), pad.top + plotH);
+        ctx.lineTo(getX(0), pad.top + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+// Подписи времени по оси X
+        ctx.fillStyle = '#8b949e';
+        ctx.textAlign = 'center';
+        const step = Math.max(1, Math.floor(data.length / 4));
+        for (let i = 0; i < data.length; i += step) {
+            ctx.fillText(formatTime(data[i][0]), getX(i), h - 6);
+        }
+// Интерактивный курсор при касании/наведении
+        if (hoverIdx >= 0 && hoverIdx < data.length) {
+            const hx = getX(hoverIdx);
+            const hy = getY(data[hoverIdx][meta.idx]);
+            ctx.strokeStyle = '#8b949e';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(hx, pad.top);
+            ctx.lineTo(hx, pad.top + plotH);
+            ctx.stroke();
+            ctx.fillStyle = meta.color;
+            ctx.beginPath();
+            ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+    // Переключение вкладок
+    document.getElementById('metricTabs').addEventListener('click', e => {
+        if (e.target.tagName !== 'BUTTON') return;
+        document.querySelectorAll('#metricTabs button').forEach(b => b.classList.remove('active'));
+        e.target.classList.add('active');
+        currentMetric = e.target.dataset.metric;
+        drawChart();
+    });
+    document.getElementById('rangeTabs').addEventListener('click', e => {
+        if (e.target.tagName !== 'BUTTON') return;
+        document.querySelectorAll('#rangeTabs button').forEach(b => b.classList.remove('active'));
+        e.target.classList.add('active');
+        rangeHours = +e.target.dataset.hours;
+        drawChart();
+    });
+    // Обработка касаний пальцем и курсора на графике
+    const wrap = document.getElementById('chartWrap');
+    const tooltip = document.getElementById('tooltip');
+    function handlePointer(clientX) {
+        const data = getFilteredData();
+        if (data.length < 2) return;
+        const rect = wrap.getBoundingClientRect();
+        const relX = Math.max(0, Math.min(1, (clientX - rect.left - 42) / (rect.width - 54)));
+        const idx = Math.round(relX * (data.length - 1));
+        const p = data[idx];
+        tooltip.style.opacity = '1';
+        tooltip.innerHTML = `<b>${formatTime(p[0])}</b> · CO₂: ${p[1]} ppm · ${p[2]}°C · ${p[3]}%`;
+        drawChart(idx);
+    }
+    wrap.addEventListener('pointermove', e => handlePointer(e.clientX));
+    wrap.addEventListener('pointerdown', e => handlePointer(e.clientX));
+    wrap.addEventListener('pointerleave', () => {
+        tooltip.style.opacity = '0';
+        drawChart(-1);
+    });
+    window.addEventListener('resize', () => drawChart());
+    // Старт и периодический опрос
+    fetchHistory();
+    fetchCurrent();
+    setInterval(fetchCurrent, 5000);
+    setInterval(fetchHistory, 60000);
+</script>
